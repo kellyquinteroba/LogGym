@@ -22,9 +22,12 @@ import { ExcelModal } from './components/ExcelModal';
 import { InstallAppModal } from './components/InstallAppModal';
 import { StoragePreferenceModal } from './components/StoragePreferenceModal';
 import { WhatsNewModal } from './components/WhatsNewModal';
+import { OnboardingModal } from './components/OnboardingModal';
 import {
   getStoragePreference,
   shouldShowChangelog,
+  shouldShowOnboarding,
+  updateLastCloudSyncTimestamp,
   StorageMode,
   CloudProvider,
   AppDataSnapshot,
@@ -35,8 +38,9 @@ import {
   getCachedToken,
   getCachedFolder,
   onDriveAuthChange,
+  PRIMARY_DRIVE_FILE_NAME,
 } from './services/googleDriveService';
-import { Volume2, VolumeX, Timer, RotateCcw, Sparkles, FileSpreadsheet, Smartphone, Moon, Sun, Activity, Cloud, HardDrive, RefreshCw, Check } from 'lucide-react';
+import { Volume2, VolumeX, Timer, RotateCcw, Sparkles, FileSpreadsheet, Smartphone, Moon, Sun, Cloud, HardDrive, RefreshCw, Check, HelpCircle } from 'lucide-react';
 
 const STORAGE_KEY_SETS = 'fuerzalog_sets_v1';
 const STORAGE_KEY_EXERCISES = 'fuerzalog_exercises_v1';
@@ -203,24 +207,26 @@ export default function App() {
     const unsub = onDriveAuthChange((_user, token, folder) => {
       setActiveDriveToken(token);
       setActiveDriveFolder(folder);
+      setStoragePref(getStoragePreference());
     });
     return () => unsub();
   }, []);
 
-  // Changelog / What's New Modal State
+  // Onboarding & Changelog Modal State
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
   const [isWhatsNewOpen, setIsWhatsNewOpen] = useState(false);
   const [hasNewChangelog, setHasNewChangelog] = useState(() => shouldShowChangelog());
 
-  // Startup verification: check if storage was already asked, and if new app changes exist
+  // Startup verification: onboarding once -> storage preference -> changelog
   useEffect(() => {
     try {
       const pref = getStoragePreference();
-      if (!pref.hasBeenPrompted || pref.mode === null) {
-        // First time opening: directly prompt the user to choose their preferred storage
+      if (shouldShowOnboarding()) {
+        setIsOnboardingOpen(true);
+      } else if (!pref.hasBeenPrompted || pref.mode === null) {
         setIsStorageInitialPrompt(true);
         setIsStorageModalOpen(true);
       } else if (shouldShowChangelog()) {
-        // Only show changelog if storage modal is not prompting, preventing dual modals
         setIsWhatsNewOpen(true);
       }
     } catch (e) {
@@ -287,9 +293,11 @@ export default function App() {
           activeDriveToken,
           activeDriveFolder.id,
           snapshot,
-          'LogGym_Datos.json'
+          PRIMARY_DRIVE_FILE_NAME
         );
         if (res.success) {
+          updateLastCloudSyncTimestamp(res.timestamp);
+          setStoragePref(getStoragePreference());
           setDriveSyncStatus('synced');
           setTimeout(() => setDriveSyncStatus('idle'), 4000);
         }
@@ -301,7 +309,7 @@ export default function App() {
     }, 1800);
 
     return () => clearTimeout(timer);
-  }, [sets, exercises, schedule, cardioWorkouts, activeDriveToken, activeDriveFolder, storagePref]);
+  }, [sets, exercises, schedule, cardioWorkouts, activeDriveToken, activeDriveFolder, storagePref.mode, storagePref.provider]);
 
   const handleUpdateSchedule = (newSchedule: WeeklySchedule) => {
     setSchedule(newSchedule);
@@ -617,50 +625,75 @@ export default function App() {
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
             )}
+
+            {/* Onboarding Guide (?) Button */}
+            <button
+              type="button"
+              id="btn-open-onboarding"
+              onClick={() => setIsOnboardingOpen(true)}
+              className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-teal-50 dark:hover:bg-cyan-950/50 hover:text-teal-700 dark:hover:text-cyan-300 transition-colors"
+              title="Guía de uso y nube personal"
+              aria-label="Abrir guía de uso"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+            </button>
           </div>
         </header>
 
-        {/* Storage Preference Verification & Choice Banner */}
+        {/* Storage Preference Verification & Honest Status Banner */}
         {!storageConfirmBannerDismissed && storagePref?.mode && (
           <div className="mx-3.5 mt-2.5 p-3 bg-gradient-to-r from-teal-50 via-teal-50/70 to-cyan-50 dark:from-slate-900 dark:via-teal-950/40 dark:to-slate-900 border border-teal-200/90 dark:border-teal-800/70 rounded-2xl shadow-sm text-xs text-slate-700 dark:text-slate-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 animate-in fade-in duration-200">
-            <div className="flex items-center gap-2.5 overflow-hidden">
+            <div className="flex items-center gap-2.5 min-w-0 w-full sm:w-auto">
               <span className="p-2 rounded-xl bg-teal-600 dark:bg-cyan-500 text-white shadow-sm shrink-0">
                 {storagePref.mode === 'cloud' ? <Cloud className="w-4 h-4" /> : <HardDrive className="w-4 h-4" />}
               </span>
-              <div className="truncate">
+              <div className="min-w-0 flex-1">
                 <p className="font-bold text-slate-900 dark:text-white leading-tight truncate">
                   {storagePref.mode === 'cloud' ? (
-                    storagePref.accountEmail ? (
+                    storagePref.provider === 'onedrive' ? (
+                      <span>OneDrive: respaldo manual (.json)</span>
+                    ) : activeDriveToken && activeDriveFolder?.id ? (
                       <span>
-                        ☁️ Google Drive:{' '}
+                        Google Drive activo:{' '}
                         <span className="text-teal-700 dark:text-cyan-400 font-normal">
+                          {storagePref.accountEmail}
+                        </span>
+                      </span>
+                    ) : storagePref.accountEmail ? (
+                      <span>
+                        Cuenta recordada:{' '}
+                        <span className="text-amber-700 dark:text-amber-400 font-normal">
                           {storagePref.accountEmail}
                         </span>
                       </span>
                     ) : (
                       <span className="text-amber-700 dark:text-amber-400">
-                        ☁️ Nube elegida: ¡Vincula tu cuenta!
+                        Nube elegida: conecta tu Google Drive
                       </span>
                     )
                   ) : (
                     <span>
                       Guardando en:{' '}
-                      <span className="text-teal-700 dark:text-cyan-400">📱 Este Teléfono (Local)</span>
+                      <span className="text-teal-700 dark:text-cyan-400">Este Teléfono (Local)</span>
                     </span>
                   )}
                 </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5 break-words">
                   {storagePref.mode === 'cloud'
-                    ? storagePref.accountEmail
-                      ? 'Carpeta «LogGym» sincronizada en tu nube personal'
-                      : 'Toca en "Vincular" para conectar tu Google Drive y crear tu carpeta LogGym'
-                    : '¿Prefieres seguir guardándolos aquí o subir a tu nube?'}
+                    ? storagePref.provider === 'onedrive'
+                      ? 'Descarga o importa tu .json manualmente desde Ajustes'
+                      : activeDriveToken && activeDriveFolder?.id
+                      ? `Carpeta «${activeDriveFolder.name}» verificada · LogGym_Datos.json`
+                      : storagePref.accountEmail
+                      ? 'El permiso de Google vence ~cada 1h. Reconecta con un toque para sincronizar.'
+                      : 'Toca en "Vincular" para verificar tu carpeta LogGym en Drive'
+                    : 'Tus entrenamientos se guardan localmente en este dispositivo'}
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 w-full sm:w-auto justify-end shrink-0">
-              {storagePref.mode === 'cloud' && !storagePref.accountEmail ? (
+              {storagePref.mode === 'cloud' && storagePref.provider === 'google_drive' && (!activeDriveToken || !activeDriveFolder?.id) ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -669,7 +702,7 @@ export default function App() {
                   }}
                   className="px-3 py-1.5 rounded-lg bg-teal-600 dark:bg-cyan-500 text-white text-[11px] font-bold hover:bg-teal-700 dark:hover:bg-cyan-400 transition-colors shadow-sm"
                 >
-                  Vincular Google Drive
+                  {storagePref.accountEmail ? 'Reconectar Drive' : 'Vincular Drive'}
                 </button>
               ) : (
                 <button
@@ -677,7 +710,7 @@ export default function App() {
                   onClick={() => setStorageConfirmBannerDismissed(true)}
                   className="px-2.5 py-1.5 rounded-lg bg-teal-600 dark:bg-cyan-500 text-white text-[11px] font-bold hover:bg-teal-700 dark:hover:bg-cyan-400 transition-colors shadow-sm shrink-0"
                 >
-                  Seguir en {storagePref.mode === 'cloud' ? 'Nube' : 'Local'}
+                  Entendido
                 </button>
               )}
               <button
@@ -767,6 +800,7 @@ export default function App() {
             <ProgressTab
               sets={sets}
               exercises={exercises}
+              cardioWorkouts={cardioWorkouts}
               onLoadSampleData={handleLoadSampleData}
             />
           )}
@@ -856,7 +890,28 @@ export default function App() {
             setIsStorageInitialPrompt(false);
             setIsStorageModalOpen(true);
           }}
-          onOpenCardio={() => setActiveTab('cardio')}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+          onOpenProgress={() => setActiveTab('progress')}
+        />
+
+        {/* 5-Step Welcome & Privacy Onboarding Modal */}
+        <OnboardingModal
+          isOpen={isOnboardingOpen}
+          onClose={() => {
+            setIsOnboardingOpen(false);
+            const pref = getStoragePreference();
+            if (!pref.hasBeenPrompted || pref.mode === null) {
+              setIsStorageInitialPrompt(true);
+              setIsStorageModalOpen(true);
+            } else if (shouldShowChangelog()) {
+              setIsWhatsNewOpen(true);
+            }
+          }}
+          onFinishToStorage={() => {
+            setIsOnboardingOpen(false);
+            setIsStorageInitialPrompt(!getStoragePreference().hasBeenPrompted);
+            setIsStorageModalOpen(true);
+          }}
         />
       </main>
     </div>

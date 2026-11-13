@@ -16,8 +16,13 @@ import {
   writeWorkoutJsonToDrive,
   readWorkoutJsonFromDrive,
   listLogGymFolderFiles,
+  getRememberedDriveAccount,
+  getDriveFolderUrl,
+  getCachedFolder,
+  PRIMARY_DRIVE_FILE_NAME,
   GoogleDriveFileMeta,
   GoogleDriveUser,
+  GoogleDriveFolder,
 } from '../services/googleDriveService';
 import { WorkoutSet, Exercise, WeeklySchedule, CardioWorkout } from '../types';
 import {
@@ -29,19 +34,19 @@ import {
   X,
   FileCheck,
   AlertCircle,
+  AlertTriangle,
   Database,
   Folder,
   FolderCheck,
   Share2,
   ExternalLink,
-  Mail,
   Check,
   Edit2,
   LogOut,
-  Info,
   ShieldCheck,
   RefreshCw,
   FileText,
+  Clock,
 } from 'lucide-react';
 
 interface StoragePreferenceModalProps {
@@ -71,9 +76,14 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
 }) => {
   const initialPref = getStoragePreference();
   const [selectedMode, setSelectedMode] = useState<StorageMode>(currentMode || 'local');
-  const [selectedProvider, setSelectedProvider] = useState<CloudProvider>(initialPref.provider || 'google_drive');
+  const [selectedProvider, setSelectedProvider] = useState<CloudProvider>(
+    initialPref.provider || 'google_drive'
+  );
   const [activeTab, setActiveTab] = useState<'local' | 'google_drive' | 'onedrive'>(
-    (currentMode === 'cloud' ? initialPref.provider || 'google_drive' : 'local') as 'local' | 'google_drive' | 'onedrive'
+    (currentMode === 'cloud' ? initialPref.provider || 'google_drive' : 'local') as
+      | 'local'
+      | 'google_drive'
+      | 'onedrive'
   );
 
   const [exportSuccess, setExportSuccess] = useState<string | null>(null);
@@ -81,10 +91,22 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Google Drive API State
+  // Active Google Drive session (in-memory token)
   const [googleUser, setGoogleUser] = useState<GoogleDriveUser | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
+  const [verifiedFolder, setVerifiedFolder] = useState<GoogleDriveFolder | null>(
+    getCachedFolder()
+  );
   const [driveFiles, setDriveFiles] = useState<GoogleDriveFileMeta[]>([]);
+
+  // Remembered account metadata across reloads (when ~1h token has expired)
+  const [rememberedUser, setRememberedUser] = useState<GoogleDriveUser | null>(
+    () => getRememberedDriveAccount().user
+  );
+  const [rememberedFolder, setRememberedFolder] = useState<GoogleDriveFolder | null>(
+    () => getRememberedDriveAccount().folder
+  );
+
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean;
     title: string;
@@ -97,20 +119,20 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
   const [isEditingFolder, setIsEditingFolder] = useState<boolean>(false);
   const [folderInput, setFolderInput] = useState<string>(initialPref.folderName || 'LogGym');
 
-  // Microsoft OneDrive State
-  const [oneDriveEmail, setOneDriveEmail] = useState<string>(
-    initialPref.provider === 'onedrive' ? initialPref.accountEmail || '' : ''
-  );
-  const [oneDriveInput, setOneDriveInput] = useState<string>(
-    initialPref.provider === 'onedrive' ? initialPref.accountEmail || '' : ''
-  );
-  const [isEditingOneDriveEmail, setIsEditingOneDriveEmail] = useState<boolean>(
-    !initialPref.accountEmail || initialPref.provider !== 'onedrive'
-  );
-
   // Feedback notifications
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+
+  // Refresh remembered account metadata whenever modal opens
+  useEffect(() => {
+    if (!isOpen) return;
+    const rem = getRememberedDriveAccount();
+    setRememberedUser(rem.user);
+    setRememberedFolder(rem.folder);
+    const pref = getStoragePreference();
+    setFolderName(pref.folderName || 'LogGym');
+    setFolderInput(pref.folderName || 'LogGym');
+  }, [isOpen]);
 
   // Sync activeTab with selectedMode
   useEffect(() => {
@@ -128,18 +150,34 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
       (user, token) => {
         setGoogleUser(user);
         setAuthToken(token);
-        if (user.email) {
-          setStoragePreference('cloud', 'google_drive', user.email, folderName);
-        }
-        // Load existing files in LogGym folder
+        setRememberedUser(user);
+        const activeF = getCachedFolder() || getRememberedDriveAccount().folder;
+        setVerifiedFolder(activeF);
+        setRememberedFolder(activeF);
+
         listLogGymFolderFiles(token, folderName)
-          .then((files) => setDriveFiles(files))
-          .catch(() => {});
+          .then((files) => {
+            setDriveFiles(files);
+            const updatedFolder = getCachedFolder();
+            if (updatedFolder) {
+              setVerifiedFolder(updatedFolder);
+              setRememberedFolder(updatedFolder);
+            }
+          })
+          .catch((err: any) => {
+            setSyncError(
+              err?.message || 'No se pudo listar los archivos de la carpeta en Google Drive.'
+            );
+          });
       },
       () => {
         setGoogleUser(null);
         setAuthToken(null);
         setDriveFiles([]);
+        const rem = getRememberedDriveAccount();
+        setRememberedUser(rem.user);
+        setRememberedFolder(rem.folder);
+        setVerifiedFolder(rem.folder);
       }
     );
     return () => unsub();
@@ -152,37 +190,69 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
   const safeExercises = Array.isArray(exercises) ? exercises : [];
   const totalLocalRecords = safeSets.length + safeCardio.length;
 
-  const handleSavePreference = () => {
-    let emailToSave: string | undefined = undefined;
-    if (activeTab === 'google_drive') {
-      emailToSave = googleUser?.email || undefined;
-    } else if (activeTab === 'onedrive') {
-      emailToSave = oneDriveEmail || oneDriveInput.trim() || undefined;
-    }
+  const effectiveFolder =
+    verifiedFolder && verifiedFolder.name === folderName
+      ? verifiedFolder
+      : rememberedFolder && rememberedFolder.name === folderName
+      ? rememberedFolder
+      : null;
 
+  const lastSyncFormatted = (() => {
+    const ts = getStoragePreference().lastSyncTimestamp;
+    if (!ts) return null;
+    try {
+      return new Date(ts).toLocaleString();
+    } catch {
+      return null;
+    }
+  })();
+
+  const handleSavePreference = () => {
     const currentFolder = folderName.trim() || 'LogGym';
-    setStoragePreference(selectedMode, selectedProvider, emailToSave, currentFolder);
-    onModeChanged(selectedMode, selectedProvider);
+    if (activeTab === 'google_drive') {
+      const emailToSave = googleUser?.email || rememberedUser?.email || undefined;
+      setStoragePreference('cloud', 'google_drive', emailToSave, currentFolder, {
+        accountName: googleUser?.displayName || rememberedUser?.displayName,
+        accountPhoto: googleUser?.photoURL || rememberedUser?.photoURL,
+        folderId: effectiveFolder?.id,
+      });
+      onModeChanged('cloud', 'google_drive');
+    } else if (activeTab === 'onedrive') {
+      setStoragePreference('cloud', 'onedrive', undefined, currentFolder);
+      onModeChanged('cloud', 'onedrive');
+    } else {
+      setStoragePreference('local', 'google_drive', undefined, currentFolder);
+      onModeChanged('local', 'google_drive');
+    }
     onClose();
   };
 
-  const handleGoogleLogin = async () => {
+  const handleGoogleLogin = async (loginHint?: string) => {
     setIsProcessing(true);
     setSyncError(null);
     setSyncMessage(null);
     try {
-      const res = await googleSignIn();
-      if (res) {
-        setGoogleUser(res.user);
-        setAuthToken(res.accessToken);
-        setStoragePreference('cloud', 'google_drive', res.user.email || undefined, folderName);
-        setSyncMessage(`¡Conectado exitosamente con ${res.user.email}! Carpeta «${folderName}» lista en tu Google Drive.`);
-        const files = await listLogGymFolderFiles(res.accessToken, folderName);
-        setDriveFiles(files);
-      }
+      const res = await googleSignIn(folderName, loginHint);
+      setGoogleUser(res.user);
+      setAuthToken(res.accessToken);
+      setVerifiedFolder(res.folder);
+      setRememberedUser(res.user);
+      setRememberedFolder(res.folder);
+
+      const files = await listLogGymFolderFiles(res.accessToken, res.folder.name);
+      setDriveFiles(files);
+
+      setSyncMessage(
+        `¡Conectado con ${res.user.email}! Carpeta «${res.folder.name}» verificada en tu Google Drive.`
+      );
     } catch (err: any) {
       console.error('Google Sign-In error:', err);
-      setSyncError(err?.message || 'Error al iniciar sesión con Google.');
+      setGoogleUser(null);
+      setAuthToken(null);
+      setSyncError(
+        err?.message ||
+          'No se pudo iniciar sesión ni verificar la carpeta en Google Drive. Inténtalo nuevamente.'
+      );
     } finally {
       setIsProcessing(false);
     }
@@ -190,24 +260,32 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
 
   const handleGoogleLogout = async () => {
     setIsProcessing(true);
+    setSyncError(null);
     try {
       await logout();
       setGoogleUser(null);
       setAuthToken(null);
+      setRememberedUser(null);
+      setRememberedFolder(null);
+      setVerifiedFolder(null);
       setDriveFiles([]);
-      setSyncMessage('Sesión de Google cerrada.');
-      setStoragePreference('local', 'google_drive', undefined, folderName);
-    } catch (err: any) {
-      setSyncError('Error al cerrar sesión.');
+      setSyncMessage('Cuenta de Google desvinculada de este dispositivo.');
+      setStoragePreference('local', 'google_drive', undefined, folderName, {
+        clearAccount: true,
+      });
+    } catch {
+      setSyncError('Error al cerrar la sesión de Google.');
     } finally {
       setIsProcessing(false);
     }
   };
 
-  // User confirmed action for writing to Google Drive
   const executeWriteToDrive = async () => {
     if (!authToken) {
-      setSyncError('Debes iniciar sesión con Google primero.');
+      setSyncError(
+        'No hay una sesión activa de Google Drive. Toca «Reconectar con Google» primero.'
+      );
+      setConfirmDialog(null);
       return;
     }
     setIsProcessing(true);
@@ -217,25 +295,29 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
       const snapshot = createAppDataSnapshot(safeSets, safeExercises, schedule, safeCardio);
       const res = await writeWorkoutJsonToDrive(authToken, snapshot, folderName);
       if (res.success) {
+        setVerifiedFolder(res.folder);
+        setRememberedFolder(res.folder);
         setSyncMessage(
-          `¡Archivo JSON guardado con éxito! "${res.fileName}" actualizado en la carpeta «${folderName}» de tu Google Drive (${safeSets.length} series de fuerza y ${safeCardio.length} entrenos de cardio).`
+          `¡Archivo guardado! "${res.fileName}" actualizado en tu carpeta «${res.folder.name}» (${safeSets.length} series y ${safeCardio.length} sesiones cardio).`
         );
-        const files = await listLogGymFolderFiles(authToken, folderName);
+        const files = await listLogGymFolderFiles(authToken, res.folder.name);
         setDriveFiles(files);
       }
     } catch (err: any) {
       console.error('Error writing to Drive:', err);
-      setSyncError(err?.message || 'Error al escribir el archivo en Google Drive.');
+      setSyncError(err?.message || 'Error al escribir LogGym_Datos.json en Google Drive.');
     } finally {
       setIsProcessing(false);
       setConfirmDialog(null);
     }
   };
 
-  // User confirmed action for reading from Google Drive
   const executeReadFromDrive = async () => {
     if (!authToken) {
-      setSyncError('Debes iniciar sesión con Google primero.');
+      setSyncError(
+        'No hay una sesión activa de Google Drive. Toca «Reconectar con Google» primero.'
+      );
+      setConfirmDialog(null);
       return;
     }
     setIsProcessing(true);
@@ -245,7 +327,7 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
       const snapshot = await readWorkoutJsonFromDrive(authToken, folderName);
       onImportFullBackup(snapshot);
       setSyncMessage(
-        `¡Restauración exitosa! Se leyeron ${snapshot.sets.length} series de fuerza y ${snapshot.cardioWorkouts.length} entrenos desde la carpeta «${folderName}» de tu Google Drive.`
+        `¡Restauración completada! Se cargaron ${snapshot.sets.length} series de fuerza y ${snapshot.cardioWorkouts.length} sesiones cardio desde «${folderName}».`
       );
     } catch (err: any) {
       console.error('Error reading from Drive:', err);
@@ -256,55 +338,63 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
     }
   };
 
-  const handleLinkOneDriveAccount = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanEmail = oneDriveInput.trim();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setSyncError('Por favor ingresa un correo de Microsoft válido (ej: tu-nombre@outlook.com)');
-      return;
-    }
-    setOneDriveEmail(cleanEmail);
-    setIsEditingOneDriveEmail(false);
-    setSyncError(null);
-    setSyncMessage(`¡Cuenta vinculada con ${cleanEmail}! Tus respaldos se guardarán en tu OneDrive personal.`);
-    setStoragePreference('cloud', 'onedrive', cleanEmail, folderName);
-  };
-
-  const handleUnlinkOneDrive = () => {
-    setOneDriveEmail('');
-    setOneDriveInput('');
-    setIsEditingOneDriveEmail(true);
-    setSyncMessage(null);
-    setSyncError(null);
-    setStoragePreference('local', 'onedrive', undefined, folderName);
-  };
-
-  const handleSaveCustomFolder = (e: React.FormEvent) => {
+  const handleSaveCustomFolder = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanFolder = folderInput.trim() || 'LogGym';
     setFolderName(cleanFolder);
     setIsEditingFolder(false);
-    setSyncMessage(`Carpeta de Google Drive actualizada a «${cleanFolder}».`);
-    const emailToSave = activeTab === 'google_drive' ? googleUser?.email : oneDriveEmail;
-    setStoragePreference(selectedMode, selectedProvider, emailToSave, cleanFolder);
+    setSyncError(null);
+
+    if (cleanFolder !== rememberedFolder?.name) {
+      setVerifiedFolder(null);
+      setRememberedFolder(null);
+      setDriveFiles([]);
+    }
+
+    setStoragePreference(selectedMode, selectedProvider, rememberedUser?.email, cleanFolder);
+
+    if (authToken) {
+      setIsProcessing(true);
+      try {
+        const files = await listLogGymFolderFiles(authToken, cleanFolder);
+        setDriveFiles(files);
+        const updated = getCachedFolder();
+        if (updated) {
+          setVerifiedFolder(updated);
+          setRememberedFolder(updated);
+        }
+        setSyncMessage(`Carpeta «${cleanFolder}» verificada y lista en tu Google Drive.`);
+      } catch (err: any) {
+        setSyncError(
+          err?.message || `No se pudo verificar la nueva carpeta «${cleanFolder}» en Drive.`
+        );
+      } finally {
+        setIsProcessing(false);
+      }
+    } else {
+      setSyncMessage(
+        `Nombre de carpeta cambiado a «${cleanFolder}». Reconecta tu cuenta de Google para crearla o verificarla en Drive.`
+      );
+    }
   };
 
-  const handleSaveToCloudFromPhone = async (providerName: 'Google Drive' | 'OneDrive') => {
+  const handleManualJsonBackup = async (providerLabel: 'OneDrive' | 'Respaldo') => {
     setIsProcessing(true);
     setSyncMessage(null);
     setSyncError(null);
+    setExportSuccess(null);
     try {
       const snapshot = createAppDataSnapshot(safeSets, safeExercises, schedule, safeCardio);
-      const activeFolder = folderName.trim() || 'LogGym';
-
       const ok = await exportAndShareBackup(snapshot);
       if (ok) {
-        setSyncMessage(
-          `¡Enviado a tu teléfono! Selecciona "${providerName}" en tu pantalla y guarda el archivo en la carpeta «${activeFolder}».`
-        );
+        const msg =
+          providerLabel === 'OneDrive'
+            ? 'Archivo .json generado. Súbelo manualmente a tu carpeta de OneDrive desde la hoja de compartir o tus Descargas.'
+            : 'Copia de seguridad .json generada y lista para guardar en tu teléfono o nube.';
+        setExportSuccess(msg);
       }
     } catch (err: any) {
-      setSyncError(err?.message || `No se pudo enviar el archivo a ${providerName}.`);
+      setSyncError(err?.message || 'No se pudo generar el archivo de respaldo .json.');
     } finally {
       setIsProcessing(false);
     }
@@ -320,7 +410,9 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
         const text = event.target?.result as string;
         const snapshot = parseAppDataSnapshot(text);
         onImportFullBackup(snapshot);
-        setImportStatus(`¡Restauración exitosa! Se recuperaron ${snapshot.sets.length} series de fuerza y ${snapshot.cardioWorkouts.length} entrenos.`);
+        setImportStatus(
+          `¡Restauración exitosa! Se recuperaron ${snapshot.sets.length} series de fuerza y ${snapshot.cardioWorkouts.length} sesiones cardio.`
+        );
         setTimeout(() => setImportStatus(null), 6000);
       } catch (err: any) {
         setImportStatus(`Error al importar: ${err?.message || 'Archivo no válido'}`);
@@ -338,17 +430,19 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
       >
         {/* Compact Header */}
         <div className="px-4 pt-3.5 pb-2.5 sm:px-5 sm:pt-4 sm:pb-3 bg-gradient-to-r from-teal-500/10 via-slate-50 to-cyan-500/10 dark:from-teal-950/40 dark:via-slate-900 dark:to-cyan-950/30 border-b border-slate-200/80 dark:border-slate-800 shrink-0">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-teal-600 dark:bg-cyan-500 text-white flex items-center justify-center shadow-md shadow-teal-500/20">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-teal-600 dark:bg-cyan-500 text-white flex items-center justify-center shadow-sm shrink-0">
                 <Database className="w-4 h-4" />
               </div>
-              <div>
-                <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white leading-tight">
-                  Almacenamiento y Google Drive
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white leading-tight truncate">
+                  Almacenamiento y Nube Personal
                 </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {isInitialPrompt ? '¿Dónde deseas guardar tus entrenamientos?' : 'Integración con API de Google Drive y lectura/escritura'}
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {isInitialPrompt
+                    ? '¿Dónde deseas guardar tus entrenamientos?'
+                    : 'Cada usuario conecta su propia nube privada'}
                 </p>
               </div>
             </div>
@@ -356,7 +450,7 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
                 aria-label="Cerrar ventana"
               >
                 <X className="w-4 h-4" />
@@ -368,40 +462,52 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
           <div className="grid grid-cols-3 p-1 mt-3 bg-slate-100 dark:bg-slate-800/80 rounded-2xl gap-1 border border-slate-200/80 dark:border-slate-700/60">
             <button
               type="button"
-              onClick={() => setActiveTab('local')}
-              className={`py-1.5 px-1 sm:px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-all ${
+              onClick={() => {
+                setActiveTab('local');
+                setSyncError(null);
+                setSyncMessage(null);
+              }}
+              className={`min-h-[40px] py-1.5 px-1 sm:px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-all whitespace-nowrap ${
                 activeTab === 'local'
                   ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-cyan-400 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <Smartphone className="w-3.5 h-3.5" />
+              <Smartphone className="w-3.5 h-3.5 shrink-0" />
               <span>Teléfono</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveTab('google_drive')}
-              className={`py-1.5 px-1 sm:px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-all ${
+              onClick={() => {
+                setActiveTab('google_drive');
+                setSyncError(null);
+                setSyncMessage(null);
+              }}
+              className={`min-h-[40px] py-1.5 px-1 sm:px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-all whitespace-nowrap ${
                 activeTab === 'google_drive'
                   ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-cyan-400 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <Cloud className="w-3.5 h-3.5 text-sky-500" />
+              <Cloud className="w-3.5 h-3.5 text-sky-500 shrink-0" />
               <span>Google Drive</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveTab('onedrive')}
-              className={`py-1.5 px-1 sm:px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-all ${
+              onClick={() => {
+                setActiveTab('onedrive');
+                setSyncError(null);
+                setSyncMessage(null);
+              }}
+              className={`min-h-[40px] py-1.5 px-1 sm:px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-all whitespace-nowrap ${
                 activeTab === 'onedrive'
                   ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-cyan-400 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <Folder className="w-3.5 h-3.5 text-blue-500" />
+              <Folder className="w-3.5 h-3.5 text-blue-500 shrink-0" />
               <span>OneDrive</span>
             </button>
           </div>
@@ -414,85 +520,106 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
             <div className="space-y-3 animate-in fade-in duration-150">
               <div className="p-3.5 rounded-2xl bg-teal-50/70 dark:bg-cyan-950/30 border border-teal-200 dark:border-teal-800/60">
                 <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white text-sm mb-1">
-                  <Smartphone className="w-4 h-4 text-teal-600 dark:text-cyan-400" />
+                  <Smartphone className="w-4 h-4 text-teal-600 dark:text-cyan-400 shrink-0" />
                   <span>Memoria local de este dispositivo</span>
-                  <CheckCircle2 className="w-4 h-4 text-teal-600 dark:text-cyan-400 ml-auto" />
+                  <CheckCircle2 className="w-4 h-4 text-teal-600 dark:text-cyan-400 ml-auto shrink-0" />
                 </div>
                 <p className="text-slate-600 dark:text-slate-300 leading-relaxed text-[11px]">
-                  Tus datos se guardan únicamente en la memoria de este dispositivo o navegador. Funciona 100% sin conexión a internet y con total privacidad.
+                  Tus datos siempre se guardan primero en este dispositivo. Funciona 100% sin conexión a internet y sin compartir datos con servidores externos.
                 </p>
               </div>
 
-              {totalLocalRecords > 0 && (
-                <div className="p-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-2xl flex items-center justify-between gap-2">
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-2xl space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <span className="font-bold text-slate-900 dark:text-white block truncate">
-                      Datos guardados en tu teléfono:
+                      Registros en este dispositivo
                     </span>
-                    <p className="text-[11px] text-slate-500">
-                      {safeSets.length} series de fuerza • {safeCardio.length} entrenos cardio
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {safeSets.length} series de fuerza · {safeCardio.length} sesiones cardio
                     </p>
                   </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {totalLocalRecords > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleManualJsonBackup('Respaldo')}
+                      disabled={isProcessing}
+                      className="min-h-[44px] py-2 px-3 rounded-xl bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-800 dark:text-white font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      <span>Exportar .json</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => handleSaveToCloudFromPhone('Google Drive')}
-                    className="py-1.5 px-3 rounded-xl bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 text-slate-800 dark:text-white font-semibold flex items-center gap-1.5 transition-colors shrink-0"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="min-h-[44px] py-2 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold flex items-center justify-center gap-1.5 transition-colors"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Copia .json</span>
+                    <Upload className="w-3.5 h-3.5 shrink-0" />
+                    <span>Importar .json</span>
                   </button>
                 </div>
-              )}
+              </div>
             </div>
           )}
 
-          {/* TAB 2: GOOGLE DRIVE (API INTEGRATION) */}
+          {/* TAB 2: GOOGLE DRIVE (REAL BYOC API INTEGRATION) */}
           {activeTab === 'google_drive' && (
             <div className="space-y-3.5 animate-in fade-in duration-150">
-              {/* Header card */}
+              {/* Privacy & BYOC Explainer */}
               <div className="p-3 rounded-2xl bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/60 flex items-start gap-2.5">
-                <Folder className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
-                <div className="space-y-0.5">
+                <ShieldCheck className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                <div className="min-w-0 space-y-1">
                   <p className="font-bold text-slate-900 dark:text-white text-xs">
-                    Integración oficial con API de Google Drive
+                    Tu nube privada en tu propio Google Drive
                   </p>
-                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed text-[11px]">
-                    Lectura y escritura directa de archivos JSON en tu carpeta dedicada <strong>«{folderName}»</strong> dentro de tu Google Drive personal.
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed text-[11px] break-words">
+                    Cada usuario guarda sus datos en SU propio Drive. La app usa permiso limitado (<code className="font-mono font-semibold">drive.file</code>): solo puede leer y escribir los archivos que ella misma crea en «{folderName}», nunca tus otros archivos.
                   </p>
                 </div>
               </div>
 
-              {/* Authentication Status */}
+              {/* Account & Session Status */}
               <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold tracking-wide text-slate-500 dark:text-slate-400">
                     Cuenta de Google
                   </span>
-                  {googleUser && (
-                    <span className="px-2 py-0.5 text-[9px] font-bold rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 flex items-center gap-1">
-                      <Check className="w-3 h-3" />
-                      <span>Autenticado</span>
+                  {googleUser && authToken ? (
+                    <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span>Sesión activa</span>
                     </span>
-                  )}
+                  ) : rememberedUser ? (
+                    <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                      <span>Reconexión requerida</span>
+                    </span>
+                  ) : null}
                 </div>
 
-                {googleUser ? (
-                  <div className="flex items-center justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800">
-                    <div className="flex items-center gap-2.5 overflow-hidden">
+                {googleUser && authToken ? (
+                  /* Active Session */
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       {googleUser.photoURL ? (
                         <img
                           src={googleUser.photoURL}
-                          alt="Avatar"
-                          className="w-8 h-8 rounded-full border border-teal-400"
+                          alt={googleUser.displayName}
+                          referrerPolicy="no-referrer"
+                          className="w-9 h-9 rounded-full border border-teal-400 shrink-0 object-cover"
                         />
                       ) : (
-                        <div className="w-8 h-8 rounded-full bg-teal-600 text-white font-bold flex items-center justify-center text-xs shrink-0">
+                        <div className="w-9 h-9 rounded-full bg-teal-600 text-white font-bold flex items-center justify-center text-xs shrink-0">
                           {googleUser.email?.charAt(0).toUpperCase()}
                         </div>
                       )}
-                      <div className="truncate">
+                      <div className="min-w-0">
                         <p className="font-bold text-slate-900 dark:text-white text-xs truncate">
-                          {googleUser.displayName || 'Google Drive Conectado'}
+                          {googleUser.displayName}
                         </p>
                         <p className="text-[11px] text-teal-700 dark:text-cyan-400 truncate font-mono">
                           {googleUser.email}
@@ -504,23 +631,77 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
                       type="button"
                       onClick={handleGoogleLogout}
                       disabled={isProcessing}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 transition-colors ml-2"
-                      title="Cerrar sesión de Google"
+                      className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                      title="Desvincular cuenta de Google"
                     >
                       <LogOut className="w-4 h-4" />
                     </button>
                   </div>
-                ) : (
-                  <div className="space-y-2">
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Inicia sesión para conceder acceso a tu carpeta personal de Google Drive:
+                ) : rememberedUser ? (
+                  /* Remembered Account — Token Expired (~1h by Google design) */
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800/80">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {rememberedUser.photoURL ? (
+                          <img
+                            src={rememberedUser.photoURL}
+                            alt={rememberedUser.displayName}
+                            referrerPolicy="no-referrer"
+                            className="w-9 h-9 rounded-full border border-amber-400 shrink-0 object-cover"
+                          />
+                        ) : (
+                          <div className="w-9 h-9 rounded-full bg-amber-600 text-white font-bold flex items-center justify-center text-xs shrink-0">
+                            {rememberedUser.email?.charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-bold text-slate-900 dark:text-white text-xs truncate">
+                            {rememberedUser.displayName}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono">
+                            {rememberedUser.email}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleGoogleLogout}
+                        disabled={isProcessing}
+                        className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                        title="Olvidar cuenta guardada"
+                      >
+                        <LogOut className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-xl p-2.5">
+                      Por seguridad de Google, el permiso de acceso caduca cada ~1 hora o al recargar la app. Tus datos locales no se pierden; reconecta con un toque para sincronizar.
                     </p>
-                    {/* Official Sign in with Google button */}
+
                     <button
                       type="button"
-                      onClick={handleGoogleLogin}
+                      onClick={() => handleGoogleLogin(rememberedUser.email)}
                       disabled={isProcessing}
-                      className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-950 text-slate-800 dark:text-white font-bold text-xs border border-slate-300 dark:border-slate-700 flex items-center justify-center gap-2.5 shadow-sm active:scale-[0.99] transition-all"
+                      className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 dark:bg-cyan-500 dark:hover:bg-cyan-400 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition-all disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-4 h-4 shrink-0 ${isProcessing ? 'animate-spin' : ''}`} />
+                      <span className="truncate">
+                        {isProcessing ? 'Reconectando...' : 'Reconectar con un toque'}
+                      </span>
+                    </button>
+                  </div>
+                ) : (
+                  /* Not Connected Yet */
+                  <div className="space-y-2.5">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                      Inicia sesión con tu Google para crear y verificar tu carpeta personal <strong className="text-slate-700 dark:text-slate-200">«{folderName}»</strong>:
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleGoogleLogin()}
+                      disabled={isProcessing}
+                      className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-950 text-slate-800 dark:text-white font-bold text-xs border border-slate-300 dark:border-slate-700 flex items-center justify-center gap-2.5 shadow-sm active:scale-[0.99] transition-all disabled:opacity-50"
                     >
                       <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
                         <path
@@ -540,17 +721,17 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
                           d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
                         />
                       </svg>
-                      <span>{isProcessing ? 'Conectando...' : 'Iniciar sesión con Google'}</span>
+                      <span>{isProcessing ? 'Conectando y verificando carpeta...' : 'Iniciar sesión con Google'}</span>
                     </button>
                   </div>
                 )}
               </div>
 
-              {/* Dedicated Folder Section */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Carpeta Dedicada en Google Drive
+              {/* Dedicated Folder Section — HONEST VERIFICATION */}
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    Carpeta dedicada en Google Drive
                   </span>
                   <button
                     type="button"
@@ -558,10 +739,10 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
                       setFolderInput(folderName);
                       setIsEditingFolder(!isEditingFolder);
                     }}
-                    className="text-[11px] text-teal-600 dark:text-cyan-400 hover:underline flex items-center gap-1 font-semibold"
+                    className="text-[11px] text-teal-600 dark:text-cyan-400 hover:underline flex items-center gap-1 font-semibold shrink-0"
                   >
                     <Edit2 className="w-3 h-3" />
-                    <span>{isEditingFolder ? 'Cancelar' : 'Personalizar'}</span>
+                    <span>{isEditingFolder ? 'Cancelar' : 'Cambiar nombre'}</span>
                   </button>
                 </div>
 
@@ -572,232 +753,200 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
                       value={folderInput}
                       onChange={(e) => setFolderInput(e.target.value)}
                       placeholder="LogGym"
-                      className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-teal-500"
+                      className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-teal-500"
                     />
                     <button
                       type="submit"
-                      className="py-1.5 px-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs transition-colors shrink-0"
+                      className="min-h-[40px] py-1.5 px-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs transition-colors shrink-0"
                     >
                       Guardar
                     </button>
                   </form>
-                ) : (
-                  <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <FolderCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span>
-                        Ruta: <strong className="font-mono text-teal-700 dark:text-cyan-400">Google Drive / {folderName}</strong>
+                ) : effectiveFolder?.id ? (
+                  <div className="space-y-2">
+                    <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800/80 flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FolderCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span className="truncate font-mono text-emerald-800 dark:text-emerald-300 font-semibold">
+                          Google Drive / {effectiveFolder.name}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold shrink-0">
+                        Verificada
                       </span>
                     </div>
-                    <span className="text-[10px] text-emerald-600 font-semibold">Dedicada</span>
+
+                    <a
+                      href={getDriveFolderUrl(effectiveFolder.id)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full min-h-[42px] py-2 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <span>Ver carpeta en Drive</span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    </a>
+                  </div>
+                ) : (
+                  <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 flex items-start gap-2 text-[11px] text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                    <span className="leading-relaxed break-words">
+                      Carpeta <strong>«{folderName}»</strong> aún no verificada en tu Google Drive. Inicia sesión arriba para crearla y comprobar su enlace real.
+                    </span>
                   </div>
                 )}
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Archivo JSON principal: <code className="font-mono font-bold text-slate-700 dark:text-slate-300">LogGym_Entrenamientos.json</code>
-                </p>
+
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
+                  <span>
+                    Archivo único: <code className="font-mono font-bold text-slate-700 dark:text-slate-300">{PRIMARY_DRIVE_FILE_NAME}</code>
+                  </span>
+                  {lastSyncFormatted && (
+                    <span className="tabular-nums">Último sync: {lastSyncFormatted}</span>
+                  )}
+                </div>
               </div>
 
               {/* Read / Write API Operations */}
               <div className="p-3.5 rounded-2xl bg-teal-50/60 dark:bg-cyan-950/30 border border-teal-200 dark:border-cyan-800 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-teal-800 dark:text-cyan-300">
-                    Operaciones con la API de Drive
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-teal-800 dark:text-cyan-300">
+                    Sincronización manual con Drive
                   </span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {safeSets.length} series • {safeCardio.length} cardio
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    {safeSets.length} series · {safeCardio.length} cardio
                   </span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
-                  {/* Write JSON to Drive Button */}
                   <button
                     type="button"
                     onClick={() => {
-                      if (!googleUser) {
-                        handleGoogleLogin();
+                      if (!authToken) {
+                        handleGoogleLogin(rememberedUser?.email);
                         return;
                       }
                       setConfirmDialog({
                         isOpen: true,
                         title: '¿Guardar en Google Drive?',
-                        description: `Se escribirá el archivo JSON con tus ${safeSets.length} series de fuerza y ${safeCardio.length} entrenamientos de cardio en la carpeta «${folderName}» de tu Google Drive personal.`,
+                        description: `Se guardará ${PRIMARY_DRIVE_FILE_NAME} con ${safeSets.length} series de fuerza y ${safeCardio.length} sesiones de cardio en tu carpeta «${folderName}».`,
                         actionType: 'write',
                       });
                     }}
                     disabled={isProcessing}
-                    className="py-2.5 px-3 rounded-xl bg-teal-600 hover:bg-teal-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm disabled:opacity-50"
+                    className="min-h-[44px] py-2.5 px-3 rounded-xl bg-teal-600 hover:bg-teal-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm disabled:opacity-50"
                   >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Escribir en Drive</span>
+                    <Upload className="w-3.5 h-3.5 shrink-0" />
+                    <span>Guardar en Drive</span>
                   </button>
 
-                  {/* Read JSON from Drive Button */}
                   <button
                     type="button"
                     onClick={() => {
-                      if (!googleUser) {
-                        handleGoogleLogin();
+                      if (!authToken) {
+                        handleGoogleLogin(rememberedUser?.email);
                         return;
                       }
                       setConfirmDialog({
                         isOpen: true,
                         title: '¿Restaurar desde Google Drive?',
-                        description: `Se leerá el archivo JSON desde la carpeta «${folderName}» de tu Google Drive personal para actualizar tus entrenamientos actuales en la app.`,
+                        description: `Se leerá ${PRIMARY_DRIVE_FILE_NAME} (o respaldos anteriores) desde tu carpeta «${folderName}» para reemplazar tus datos actuales en este dispositivo.`,
                         actionType: 'read',
                       });
                     }}
                     disabled={isProcessing}
-                    className="py-2.5 px-3 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                    className="min-h-[44px] py-2.5 px-3 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
                   >
-                    <Download className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                    <span>Leer de Drive</span>
+                    <Download className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                    <span>Restaurar de Drive</span>
                   </button>
                 </div>
 
-                {/* Files in folder summary */}
                 {driveFiles.length > 0 && (
-                  <div className="p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-teal-100 dark:border-teal-900/60 space-y-1 text-[11px]">
+                  <div className="p-2.5 rounded-xl bg-white/85 dark:bg-slate-900/85 border border-teal-100 dark:border-teal-900/60 space-y-1 text-[11px]">
                     <span className="font-bold text-teal-800 dark:text-cyan-300 block">
-                      Archivos detectados en «{folderName}»:
+                      Archivos encontrados en «{folderName}»:
                     </span>
                     {driveFiles.map((f) => (
-                      <div key={f.id} className="flex items-center justify-between font-mono text-[10px] text-slate-600 dark:text-slate-400">
-                        <span className="truncate flex items-center gap-1">
-                          <FileText className="w-3 h-3 text-sky-500" />
-                          {f.name}
+                      <div
+                        key={f.id}
+                        className="flex items-center justify-between gap-2 font-mono text-[10px] text-slate-600 dark:text-slate-400"
+                      >
+                        <span className="truncate flex items-center gap-1 min-w-0">
+                          <FileText className="w-3 h-3 text-sky-500 shrink-0" />
+                          <span className="truncate">{f.name}</span>
                         </span>
-                        <span>{new Date(f.modifiedTime).toLocaleDateString()}</span>
+                        <span className="shrink-0 tabular-nums">
+                          {new Date(f.modifiedTime).toLocaleDateString()}
+                        </span>
                       </div>
                     ))}
                   </div>
                 )}
-
-                <div className="flex items-center justify-center pt-0.5">
-                  <a
-                    href="https://drive.google.com/drive/my-drive"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-600 dark:text-sky-400 hover:underline"
-                  >
-                    <ExternalLink className="w-3 h-3" />
-                    <span>Abrir Google Drive en tu navegador</span>
-                  </a>
-                </div>
               </div>
 
               {/* Status alerts */}
               {syncMessage && (
-                <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[11px] flex items-start gap-2 animate-in fade-in">
+                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[11px] flex items-start gap-2 animate-in fade-in">
                   <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
-                  <span className="break-words leading-tight">{syncMessage}</span>
+                  <span className="min-w-0 break-words leading-relaxed">{syncMessage}</span>
                 </div>
               )}
 
               {syncError && (
-                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[11px] flex items-start gap-2 animate-in fade-in">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                  <span className="break-words leading-tight">{syncError}</span>
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-[11px] flex items-start gap-2 animate-in fade-in">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                  <span className="min-w-0 break-words leading-relaxed">{syncError}</span>
                 </div>
               )}
             </div>
           )}
 
-          {/* TAB 3: ONEDRIVE */}
+          {/* TAB 3: ONEDRIVE — HONEST MANUAL BACKUP */}
           {activeTab === 'onedrive' && (
             <div className="space-y-3.5 animate-in fade-in duration-150">
-              <div className="p-3 rounded-2xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/60 flex items-start gap-2.5">
+              <div className="p-3.5 rounded-2xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/60 flex items-start gap-2.5">
                 <Folder className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-                <div className="space-y-0.5">
+                <div className="min-w-0 space-y-1">
                   <p className="font-bold text-slate-900 dark:text-white text-xs">
-                    Tu propia nube personal de Microsoft OneDrive
+                    OneDrive mediante respaldo manual (.json)
                   </p>
-                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed text-[11px]">
-                    Guarda tus entrenamientos en tu cuenta de Microsoft personal con la carpeta «{folderName}» directamente desde tu teléfono.
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed text-[11px] break-words">
+                    Por ahora OneDrive funciona como respaldo manual: descargas o compartes tu archivo <code className="font-mono font-semibold">.json</code> y lo guardas tú mismo en tu app de OneDrive (no crea carpetas automáticamente).
                   </p>
                 </div>
               </div>
 
-              {/* Account Input for OneDrive */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Tu cuenta de Microsoft / OneDrive
-                  </span>
-                  {oneDriveEmail && !isEditingOneDriveEmail && (
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingOneDriveEmail(true)}
-                      className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-semibold"
-                    >
-                      <Edit2 className="w-3 h-3" />
-                      <span>Cambiar</span>
-                    </button>
-                  )}
-                </div>
-
-                {oneDriveEmail && !isEditingOneDriveEmail ? (
-                  <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-800 flex items-center justify-between">
-                    <div>
-                      <span className="px-1.5 py-0.2 text-[9px] font-bold rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                        ✓ Vinculada
-                      </span>
-                      <p className="font-mono text-xs text-blue-700 dark:text-blue-300 mt-0.5">
-                        {oneDriveEmail}
-                      </p>
-                    </div>
-                    <span className="text-[10px] text-slate-400 font-mono">OneDrive/{folderName}</span>
-                  </div>
-                ) : (
-                  <form onSubmit={handleLinkOneDriveAccount} className="space-y-2">
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Indica tu correo de Microsoft (Outlook, Hotmail o Live):
-                    </p>
-                    <div className="flex gap-2">
-                      <div className="relative flex-1 min-w-0">
-                        <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-                        <input
-                          type="email"
-                          value={oneDriveInput}
-                          onChange={(e) => setOneDriveInput(e.target.value)}
-                          placeholder="usuario@outlook.com"
-                          className="w-full pl-8 pr-2 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        className="py-1.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-1 transition-colors shrink-0"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Vincular</span>
-                      </button>
-                    </div>
-                  </form>
-                )}
+              <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                <strong className="text-slate-800 dark:text-slate-100 block mb-0.5">
+                  ¿Por qué es manual?
+                </strong>
+                La sincronización automática con OneDrive requiere registrar una aplicación en Microsoft Azure (Client ID con MSAL y permiso <code className="font-mono">Files.ReadWrite</code> de Microsoft Graph). Si buscas guardado automático en un toque, usa la pestaña <strong>Google Drive</strong>.
               </div>
 
-              {/* Actions for OneDrive */}
+              {/* Honest Manual Actions for OneDrive */}
               <div className="p-3.5 rounded-2xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 space-y-2.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-blue-800 dark:text-blue-300 block">
-                  Guardar en OneDrive
+                <span className="text-[11px] font-bold text-blue-800 dark:text-blue-300 block">
+                  Respaldo y restauración manual
                 </span>
 
                 <button
                   type="button"
-                  onClick={() => handleSaveToCloudFromPhone('OneDrive')}
+                  onClick={() => handleManualJsonBackup('OneDrive')}
                   disabled={isProcessing}
-                  className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md shadow-blue-500/20 transition-all disabled:opacity-50"
+                  className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50"
                 >
-                  <Share2 className="w-4 h-4" />
-                  <span>{isProcessing ? 'Preparando...' : '📲 Guardar en mi OneDrive (desde este celular)'}</span>
+                  <Share2 className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isProcessing ? 'Preparando archivo...' : 'Descargar / Compartir .json para OneDrive'}
+                  </span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="w-full py-2.5 px-3 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                  className="w-full min-h-[44px] py-2.5 px-3 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
                 >
-                  <Download className="w-3.5 h-3.5 text-blue-600" />
-                  <span>📥 Restaurar respaldo desde OneDrive</span>
+                  <Download className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span>Importar respaldo .json desde OneDrive / Archivos</span>
                 </button>
               </div>
             </div>
@@ -813,21 +962,21 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
           />
 
           {exportSuccess && (
-            <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[11px] flex items-center gap-2 animate-in fade-in">
-              <FileCheck className="w-4 h-4 shrink-0 text-emerald-600" />
-              <span className="break-words">{exportSuccess}</span>
+            <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[11px] flex items-start gap-2 animate-in fade-in">
+              <FileCheck className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+              <span className="min-w-0 break-words leading-relaxed">{exportSuccess}</span>
             </div>
           )}
 
           {importStatus && (
-            <div className="p-2.5 rounded-xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-300 text-[11px] flex items-center gap-2 animate-in fade-in">
-              <AlertCircle className="w-4 h-4 shrink-0 text-teal-600" />
-              <span className="break-words">{importStatus}</span>
+            <div className="p-3 rounded-xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-300 text-[11px] flex items-start gap-2 animate-in fade-in">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-teal-600" />
+              <span className="min-w-0 break-words leading-relaxed">{importStatus}</span>
             </div>
           )}
         </div>
 
-        {/* Confirmation Modal for Google Drive Mutating Operations (Skill Requirement) */}
+        {/* Confirmation Modal for Google Drive Mutating Operations */}
         {confirmDialog && (
           <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
             <div className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-3">
@@ -842,7 +991,7 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmDialog(null)}
-                  className="py-2 px-3.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
+                  className="min-h-[42px] py-2 px-3.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
                 >
                   Cancelar
                 </button>
@@ -855,7 +1004,7 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
                       executeReadFromDrive();
                     }
                   }}
-                  className="py-2 px-4 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white transition-colors shadow-sm"
+                  className="min-h-[42px] py-2 px-4 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white transition-colors shadow-sm"
                 >
                   Confirmar
                 </button>
@@ -870,7 +1019,7 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="py-2.5 px-4 rounded-xl text-xs font-semibold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors"
+              className="min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-semibold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors"
             >
               Cerrar
             </button>
@@ -879,7 +1028,7 @@ export const StoragePreferenceModal: React.FC<StoragePreferenceModalProps> = ({
           <button
             type="button"
             onClick={handleSavePreference}
-            className="flex-1 py-2.5 px-4 rounded-xl text-xs font-bold bg-teal-600 dark:bg-cyan-500 text-white hover:bg-teal-700 dark:hover:bg-cyan-400 transition-colors shadow-lg shadow-teal-500/20 active:scale-[0.98] flex items-center justify-center gap-1.5"
+            className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-bold bg-teal-600 dark:bg-cyan-500 text-white hover:bg-teal-700 dark:hover:bg-cyan-400 transition-colors shadow-sm active:scale-[0.98] flex items-center justify-center gap-1.5"
           >
             <span>{isInitialPrompt ? 'Guardar y Continuar' : 'Confirmar Preferencia'}</span>
           </button>

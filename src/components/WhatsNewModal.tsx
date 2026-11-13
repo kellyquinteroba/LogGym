@@ -2,13 +2,11 @@ import React from 'react';
 import { CURRENT_APP_VERSION, markChangelogSeen } from '../utils/storageManager';
 import {
   Sparkles,
-  Activity,
-  Timer,
   Cloud,
-  Smartphone,
-  CheckCircle,
+  TrendingUp,
+  HelpCircle,
+  ShieldCheck,
   X,
-  Flame,
   ArrowRight,
 } from 'lucide-react';
 
@@ -16,14 +14,16 @@ interface WhatsNewModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenStorageSettings?: () => void;
-  onOpenCardio?: () => void;
+  onOpenOnboarding?: () => void;
+  onOpenProgress?: () => void;
 }
 
 export const WhatsNewModal: React.FC<WhatsNewModalProps> = ({
   isOpen,
   onClose,
   onOpenStorageSettings,
-  onOpenCardio,
+  onOpenOnboarding,
+  onOpenProgress,
 }) => {
   if (!isOpen) return null;
 
@@ -38,31 +38,27 @@ export const WhatsNewModal: React.FC<WhatsNewModalProps> = ({
         className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[88dvh] my-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header with gradient badge */}
-        <div className="relative px-6 pt-6 pb-4 bg-gradient-to-br from-teal-500/20 via-cyan-500/10 to-transparent dark:from-teal-900/40 dark:via-cyan-950/20 border-b border-slate-100 dark:border-slate-800">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-teal-600 to-cyan-500 text-white flex items-center justify-center shadow-lg shadow-teal-500/30">
+        {/* Header */}
+        <div className="relative px-5 pt-5 pb-4 bg-gradient-to-br from-teal-500/15 via-cyan-500/10 to-transparent dark:from-teal-900/40 dark:via-cyan-950/20 border-b border-slate-100 dark:border-slate-800 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-teal-600 to-cyan-500 text-white flex items-center justify-center shadow-md shrink-0">
                 <Sparkles className="w-5 h-5 text-amber-200" />
               </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white leading-tight">
-                    ¡Novedades en LogGym!
-                  </h2>
-                  <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-teal-100 dark:bg-teal-900/70 text-teal-800 dark:text-cyan-300 border border-teal-200 dark:border-cyan-800">
-                    v{CURRENT_APP_VERSION}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Descubre las nuevas funciones y mejoras añadidas
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-tight truncate">
+                  Novedades en LogGym · v{CURRENT_APP_VERSION}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  Nube más transparente, tutorial y progreso avanzado
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={handleDismiss}
-              className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+              aria-label="Cerrar novedades"
             >
               <X className="w-5 h-5" />
             </button>
@@ -70,97 +66,95 @@ export const WhatsNewModal: React.FC<WhatsNewModalProps> = ({
         </div>
 
         {/* Scrollable list of recent changes */}
-        <div className="px-6 py-5 overflow-y-auto space-y-4 text-xs text-slate-600 dark:text-slate-300">
-          {/* Item 1: Cardio & Running Module */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-teal-300 dark:hover:border-cyan-800 transition-all">
+        <div className="px-5 py-4 overflow-y-auto space-y-3.5 text-xs text-slate-600 dark:text-slate-300 flex-1 min-h-0">
+          {/* Item 1: Real & Transparent Google Drive */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800">
             <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white text-sm mb-1.5">
-              <span className="p-1.5 rounded-xl bg-teal-100 dark:bg-teal-950 text-teal-700 dark:text-cyan-300">
-                <Activity className="w-4 h-4" />
-              </span>
-              <span>Nueva sección de Cardio y Running</span>
+              <Cloud className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+              <span>Google Drive real y verificable</span>
             </div>
-            <ul className="space-y-1 pl-7 list-disc list-outside text-slate-600 dark:text-slate-300">
+            <ul className="space-y-1.5 pl-5 list-disc list-outside text-slate-600 dark:text-slate-300 leading-relaxed">
               <li>
-                <strong>Fácil y rápido:</strong> botones grandes para <em>Cinta</em>, <em>Calle</em> o <em>Pista</em>.
+                <strong>Sin errores ocultos:</strong> si la carpeta «LogGym» no se puede crear o verificar, la app te muestra el motivo real al instante.
               </li>
               <li>
-                <strong>Prueba del habla:</strong> tipos de cardio explicados de forma amigable (LISS, HIIT, Tempo) sin jerga técnica.
+                <strong>Botón «Ver carpeta en Drive ↗»:</strong> abre directamente tu carpeta real en Google Drive con un toque.
               </li>
               <li>
-                <strong>Ritmo en tiempo real:</strong> cálculo automático del Pace (min/km) y conversión desde km/h para cinta.
+                <strong>Archivo único unificado:</strong> todo se guarda en <code className="font-mono font-semibold">LogGym_Datos.json</code> (compatible al restaurar respaldos anteriores).
               </li>
               <li>
-                <strong>Historial y Gráfica:</strong> revisa tus últimos 3 entrenos de cardio y sigue tu evolución visual.
+                <strong>Cuenta recordada entre sesiones:</strong> reconoce tu nombre y foto al volver a abrir la app para reconectar en un toque cuando vence el permiso (~1h).
               </li>
             </ul>
           </div>
 
-          {/* Item 2: Cloud vs Local Storage */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-teal-300 dark:hover:border-cyan-800 transition-all">
+          {/* Item 2: Honest OneDrive & BYOC */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800">
             <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white text-sm mb-1.5">
-              <span className="p-1.5 rounded-xl bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300">
-                <Cloud className="w-4 h-4" />
-              </span>
-              <span>Almacenamiento Local o Nube Personal</span>
+              <ShieldCheck className="w-4 h-4 text-teal-600 dark:text-cyan-400 shrink-0" />
+              <span>Privacidad clara y OneDrive honesto</span>
             </div>
-            <ul className="space-y-1 pl-7 list-disc list-outside text-slate-600 dark:text-slate-300">
+            <ul className="space-y-1.5 pl-5 list-disc list-outside text-slate-600 dark:text-slate-300 leading-relaxed">
               <li>
-                <strong>Tú decides dónde guardar:</strong> en la memoria privada de tu teléfono o en tu propia nube (Google Drive / OneDrive).
+                <strong>Permiso limitado (drive.file):</strong> LogGym nunca puede leer ni tocar otros archivos de tu Drive.
               </li>
               <li>
-                <strong>Cuentas independientes:</strong> cada usuario conecta su propia cuenta de nube, sin mezclar datos con nadie.
-              </li>
-              <li>
-                <strong>Migración inteligente:</strong> si ya tenías entrenamientos registrados, no se pierden y se respaldan con un solo clic.
+                <strong>OneDrive transparente:</strong> eliminado el enlace simulado por correo; ahora se presenta claramente como respaldo manual en archivo <code className="font-mono">.json</code>.
               </li>
             </ul>
           </div>
 
-          {/* Item 3: Background Rest Timer & Limiter */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-teal-300 dark:hover:border-cyan-800 transition-all">
+          {/* Item 3: Progress Comparisons & Period Filters */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800">
             <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white text-sm mb-1.5">
-              <span className="p-1.5 rounded-xl bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300">
-                <Timer className="w-4 h-4" />
-              </span>
-              <span>Cronómetro de descanso mejorado</span>
+              <TrendingUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>Progreso: periodos y comparativas</span>
             </div>
-            <ul className="space-y-1 pl-7 list-disc list-outside text-slate-600 dark:text-slate-300">
+            <ul className="space-y-1.5 pl-5 list-disc list-outside text-slate-600 dark:text-slate-300 leading-relaxed">
               <li>
-                <strong>Sin sorpresas al entrar:</strong> el cronómetro nunca empieza a correr solo al abrir la aplicación.
+                <strong>Filtro por periodo:</strong> 30 días, 90 días, 6 meses, 1 año o todo, contado desde tu último entrenamiento registrado.
               </li>
               <li>
-                <strong>Activación inteligente:</strong> únicamente inicia la cuenta atrás cuando registras una serie y tienes el descanso automático activo.
+                <strong>Comparativa entre periodos:</strong> volumen, carga máxima, sesiones y 1RM con porcentaje de mejora respecto al periodo previo.
               </li>
               <li>
-                <strong>Tope seguro de 3 minutos:</strong> descanso protegido con un límite máximo de 180 segundos.
+                <strong>Comparativa entre ejercicios:</strong> enfrenta dos movimientos en una misma gráfica con resumen lado a lado.
               </li>
               <li>
-                <strong>Control manual:</strong> puedes pausar, reiniciar o cerrar el cronómetro en cualquier momento desde la barra superior.
+                <strong>Resumen de cardio:</strong> sesiones, kilómetros y mejor ritmo del periodo dentro de Progreso.
               </li>
             </ul>
           </div>
 
-          {/* Item 4: Bottom Navigation Ergonomics */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-teal-300 dark:hover:border-cyan-800 transition-all">
+          {/* Item 4: Onboarding Guide */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800">
             <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white text-sm mb-1.5">
-              <span className="p-1.5 rounded-xl bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300">
-                <Smartphone className="w-4 h-4" />
-              </span>
-              <span>Botones inferiores cómodos y deslizables</span>
+              <HelpCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>Tutorial de bienvenida (botón ?)</span>
             </div>
-            <ul className="space-y-1 pl-7 list-disc list-outside text-slate-600 dark:text-slate-300">
-              <li>
-                Botones de gran tamaño fáciles de pulsar con una sola mano en medio del gimnasio.
-              </li>
-              <li>
-                Desplazamiento horizontal táctil y suave entre todas las funciones de la app.
-              </li>
-            </ul>
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+              Nueva guía interactiva de 5 pasos disponible la primera vez o cuando quieras desde el botón <strong>?</strong> del encabezado.
+            </p>
           </div>
         </div>
 
         {/* Footer actions */}
-        <div className="p-4 bg-slate-50 dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row gap-2">
+        <div className="p-4 bg-slate-50 dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-2 shrink-0">
+          {onOpenOnboarding && (
+            <button
+              type="button"
+              onClick={() => {
+                handleDismiss();
+                onOpenOnboarding();
+              }}
+              className="min-h-[44px] py-2 px-3 rounded-xl text-xs font-semibold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors flex items-center justify-center gap-1.5"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span>Ver guía</span>
+            </button>
+          )}
+
           {onOpenStorageSettings && (
             <button
               type="button"
@@ -168,19 +162,33 @@ export const WhatsNewModal: React.FC<WhatsNewModalProps> = ({
                 handleDismiss();
                 onOpenStorageSettings();
               }}
-              className="py-2.5 px-3 rounded-xl text-xs font-semibold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors flex items-center justify-center gap-1.5"
+              className="min-h-[44px] py-2 px-3 rounded-xl text-xs font-semibold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors flex items-center justify-center gap-1.5"
             >
               <Cloud className="w-3.5 h-3.5" />
-              <span>Ver Almacenamiento</span>
+              <span>Almacenamiento</span>
+            </button>
+          )}
+
+          {onOpenProgress && (
+            <button
+              type="button"
+              onClick={() => {
+                handleDismiss();
+                onOpenProgress();
+              }}
+              className="min-h-[44px] py-2 px-3 rounded-xl text-xs font-semibold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors flex items-center justify-center gap-1.5"
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              <span>Progreso</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={handleDismiss}
-            className="flex-1 py-3 px-4 rounded-xl text-xs font-bold bg-teal-600 dark:bg-cyan-500 text-white hover:bg-teal-700 dark:hover:bg-cyan-400 transition-colors shadow-lg shadow-teal-500/20 active:scale-[0.98] flex items-center justify-center gap-1.5"
+            className="flex-1 min-w-[140px] min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-bold bg-teal-600 dark:bg-cyan-500 text-white hover:bg-teal-700 dark:hover:bg-cyan-400 transition-colors shadow-sm active:scale-[0.98] flex items-center justify-center gap-1.5"
           >
-            <span>¡Entendido, a entrenar!</span>
+            <span>¡Entendido!</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
