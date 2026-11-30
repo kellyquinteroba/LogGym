@@ -106,11 +106,57 @@ export const DEFAULT_MESOCYCLE: MesocycleConfig = {
   focusNotes: 'Sobrecarga progresiva y acumulación de volumen semanal.',
 };
 
+export const DEFAULT_MESOCYCLE_WEEKS = 4;
+
+export function normalizeMesocycleConfig(mesocycle: MesocycleConfig): MesocycleConfig {
+  const rawTotal = Number(mesocycle.totalWeeks);
+  const totalWeeks =
+    Number.isFinite(rawTotal) && rawTotal >= 1
+      ? Math.floor(rawTotal)
+      : DEFAULT_MESOCYCLE_WEEKS;
+
+  const rawCurrent = Number(mesocycle.currentWeek);
+  const currentWeek =
+    Number.isFinite(rawCurrent) && rawCurrent >= 1
+      ? Math.min(Math.floor(rawCurrent), totalWeeks)
+      : 1;
+
+  return {
+    ...mesocycle,
+    totalWeeks,
+    currentWeek,
+  };
+}
+
 export function getMesocycleConfig(schedule?: WeeklySchedule): MesocycleConfig {
   if (schedule && schedule.mesocycle) {
-    return schedule.mesocycle;
+    return normalizeMesocycleConfig(schedule.mesocycle);
   }
   return DEFAULT_MESOCYCLE;
+}
+
+export function formatMesocycleBannerLabel(mesocycle: MesocycleConfig): string {
+  const normalized = normalizeMesocycleConfig(mesocycle);
+  const matchedProfile = MESOCYCLE_PROFILES.find((p) => p.type === normalized.type);
+  const trimmedName = (normalized.name || '').trim();
+
+  let cycleTitle: string;
+  if (!trimmedName || (matchedProfile && trimmedName === matchedProfile.name)) {
+    if (matchedProfile) {
+      cycleTitle =
+        matchedProfile.type === 'personalizado'
+          ? 'Ciclo Personalizado'
+          : `Ciclo de ${matchedProfile.shortLabel}`;
+    } else {
+      cycleTitle = 'Ciclo Activo';
+    }
+  } else if (/^(meso)?ciclo\b/i.test(trimmedName)) {
+    cycleTitle = trimmedName;
+  } else {
+    cycleTitle = `Ciclo de ${trimmedName}`;
+  }
+
+  return `${cycleTitle} — Semana ${normalized.currentWeek} de ${normalized.totalWeeks}`;
 }
 
 export const DAY_KEYS: DayOfWeek[] = [

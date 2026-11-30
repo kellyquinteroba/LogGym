@@ -13,9 +13,9 @@ import {
   getTodayDayOfWeek,
   SCHEDULE_PRESETS,
   MESOCYCLE_PROFILES,
-  DEFAULT_MESOCYCLE,
+  DEFAULT_MESOCYCLE_WEEKS,
   getMesocycleConfig,
-  MesocycleProfile,
+  SchedulePreset,
 } from '../utils/schedule';
 import { sortExercisesAlphabetically } from '../utils/calculations';
 import {
@@ -71,7 +71,14 @@ export const PlannerTab: React.FC<PlannerTabProps> = ({
 
   // Temporary state for the Mesocycle Modal
   const [modalMesocycle, setModalMesocycle] = useState<MesocycleConfig>(activeMesocycle);
+  const [totalWeeksInput, setTotalWeeksInput] = useState<string>(String(activeMesocycle.totalWeeks));
+  const [currentWeekInput, setCurrentWeekInput] = useState<string>(String(activeMesocycle.currentWeek));
   const [applyToExistingExercises, setApplyToExistingExercises] = useState(true);
+
+  // Temporary state for applying a weekly split preset with editable cycle duration
+  const [pendingPreset, setPendingPreset] = useState<SchedulePreset | null>(null);
+  const [presetProfileType, setPresetProfileType] = useState<MesocycleType>(activeMesocycle.type);
+  const [presetWeeksInput, setPresetWeeksInput] = useState<string>(String(activeMesocycle.totalWeeks));
 
   // Map exercises for quick lookup
   const exerciseMap = new Map<string, Exercise>();
@@ -177,34 +184,71 @@ export const PlannerTab: React.FC<PlannerTabProps> = ({
     setIsAddExerciseModalOpen(false);
   };
 
-  // Apply a preset template
+  // Open preset confirmation modal with editable cycle duration
   const handleApplyPreset = (presetId: string) => {
     const found = SCHEDULE_PRESETS.find((p) => p.id === presetId);
     if (!found) return;
-    if (
-      window.confirm(
-        `¿Deseas aplicar la plantilla "${found.name}"? Reemplazará tu programación semanal actual.`
-      )
-    ) {
-      onUpdateSchedule({
-        ...found.schedule,
-        mesocycle: activeMesocycle,
-      });
-      showNotification(`¡Plantilla "${found.name}" aplicada con éxito!`);
-    }
+    const defaultProfile =
+      MESOCYCLE_PROFILES.find((p) => p.type === activeMesocycle.type) || MESOCYCLE_PROFILES[0];
+    setPendingPreset(found);
+    setPresetProfileType(defaultProfile.type);
+    setPresetWeeksInput(String(defaultProfile.defaultWeeks));
   };
 
-  // Advance or decrease mesocycle week
+  // Confirm applying preset template with chosen profile and duration
+  const handleConfirmApplyPreset = () => {
+    if (!pendingPreset) return;
+    const chosenProfile =
+      MESOCYCLE_PROFILES.find((p) => p.type === presetProfileType) || MESOCYCLE_PROFILES[0];
+    const parsedWeeks = parseInt(presetWeeksInput, 10);
+    const finalTotalWeeks =
+      Number.isFinite(parsedWeeks) && parsedWeeks >= 1
+        ? Math.min(52, parsedWeeks)
+        : chosenProfile.defaultWeeks || DEFAULT_MESOCYCLE_WEEKS;
+
+    const newMesocycle: MesocycleConfig = {
+      type: chosenProfile.type,
+      name: chosenProfile.name,
+      currentWeek: 1,
+      totalWeeks: finalTotalWeeks,
+      defaultSets: chosenProfile.defaultSets,
+      defaultReps: chosenProfile.defaultReps,
+      targetRir: chosenProfile.targetRir,
+      focusNotes: chosenProfile.tips,
+    };
+
+    onUpdateSchedule({
+      ...pendingPreset.schedule,
+      mesocycle: newMesocycle,
+    });
+    showNotification(
+      `Plantilla "${pendingPreset.name}" aplicada (${finalTotalWeeks} ${
+        finalTotalWeeks === 1 ? 'semana' : 'semanas'
+      })`
+    );
+    setPendingPreset(null);
+  };
+
+  // Advance or decrease mesocycle week (strictly bounded within 1..totalWeeks)
   const handleStepWeek = (delta: number) => {
-    const nextWeek = Math.max(1, Math.min(activeMesocycle.totalWeeks + 1, activeMesocycle.currentWeek + delta));
+    const safeTotal = activeMesocycle.totalWeeks || DEFAULT_MESOCYCLE_WEEKS;
+    const clampedCurrent = Math.max(1, Math.min(safeTotal, activeMesocycle.currentWeek || 1));
+    const nextWeek = Math.max(1, Math.min(safeTotal, clampedCurrent + delta));
+    if (nextWeek === clampedCurrent) return;
+
     onUpdateSchedule({
       ...schedule,
       mesocycle: {
         ...activeMesocycle,
         currentWeek: nextWeek,
+        totalWeeks: safeTotal,
       },
     });
-    showNotification(`Avanzaste a la Semana ${nextWeek} de ${activeMesocycle.totalWeeks}`);
+    showNotification(
+      delta > 0
+        ? `Avanzaste a la Semana ${nextWeek} de ${safeTotal}`
+        : `Retrocediste a la Semana ${nextWeek} de ${safeTotal}`
+    );
   };
 
   // Apply mesocycle default targets to current day
@@ -251,9 +295,29 @@ export const PlannerTab: React.FC<PlannerTabProps> = ({
 
   // Save changes from Mesocycle modal
   const handleSaveMesocycleModal = () => {
+    const selectedProfile =
+      MESOCYCLE_PROFILES.find((p) => p.type === modalMesocycle.type) || MESOCYCLE_PROFILES[0];
+    const parsedTotal = parseInt(totalWeeksInput, 10);
+    const finalTotalWeeks =
+      Number.isFinite(parsedTotal) && parsedTotal >= 1
+        ? Math.min(52, parsedTotal)
+        : selectedProfile.defaultWeeks || DEFAULT_MESOCYCLE_WEEKS;
+
+    const parsedCurrent = parseInt(currentWeekInput, 10);
+    const finalCurrentWeek =
+      Number.isFinite(parsedCurrent) && parsedCurrent >= 1
+        ? Math.min(parsedCurrent, finalTotalWeeks)
+        : 1;
+
+    const finalMesocycle: MesocycleConfig = {
+      ...modalMesocycle,
+      totalWeeks: finalTotalWeeks,
+      currentWeek: finalCurrentWeek,
+    };
+
     const newSchedule: WeeklySchedule = {
       ...schedule,
-      mesocycle: modalMesocycle,
+      mesocycle: finalMesocycle,
     };
 
     if (applyToExistingExercises) {
@@ -264,9 +328,9 @@ export const PlannerTab: React.FC<PlannerTabProps> = ({
             ...day,
             exercises: day.exercises.map((pe) => ({
               ...pe,
-              targetSets: modalMesocycle.defaultSets,
-              targetReps: modalMesocycle.defaultReps,
-              targetRir: modalMesocycle.targetRir,
+              targetSets: finalMesocycle.defaultSets,
+              targetReps: finalMesocycle.defaultReps,
+              targetRir: finalMesocycle.targetRir,
             })),
           };
         }
@@ -275,7 +339,11 @@ export const PlannerTab: React.FC<PlannerTabProps> = ({
 
     onUpdateSchedule(newSchedule);
     setIsMesocycleModalOpen(false);
-    showNotification(`Mesociclo "${modalMesocycle.name}" guardado correctamente`);
+    showNotification(
+      `Mesociclo "${finalMesocycle.name}" (${finalTotalWeeks} ${
+        finalTotalWeeks === 1 ? 'semana' : 'semanas'
+      }) guardado`
+    );
   };
 
   // Quick preset pills for reps
@@ -386,7 +454,10 @@ export const PlannerTab: React.FC<PlannerTabProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setModalMesocycle(activeMesocycle);
+                  const normalized = getMesocycleConfig(schedule);
+                  setModalMesocycle(normalized);
+                  setTotalWeeksInput(String(normalized.totalWeeks));
+                  setCurrentWeekInput(String(normalized.currentWeek));
                   setIsMesocycleModalOpen(true);
                 }}
                 className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all shadow-sm active:scale-95"
@@ -844,6 +915,10 @@ export const PlannerTab: React.FC<PlannerTabProps> = ({
                         key={prof.type}
                         type="button"
                         onClick={() => {
+                          const isSwitchingProfile = modalMesocycle.type !== prof.type;
+                          const nextCurrentWeek = isSwitchingProfile
+                            ? 1
+                            : Math.min(modalMesocycle.currentWeek || 1, prof.defaultWeeks);
                           setModalMesocycle({
                             ...modalMesocycle,
                             type: prof.type,
@@ -852,8 +927,11 @@ export const PlannerTab: React.FC<PlannerTabProps> = ({
                             defaultReps: prof.defaultReps,
                             targetRir: prof.targetRir,
                             totalWeeks: prof.defaultWeeks,
+                            currentWeek: nextCurrentWeek,
                             focusNotes: prof.tips,
                           });
+                          setTotalWeeksInput(String(prof.defaultWeeks));
+                          setCurrentWeekInput(String(nextCurrentWeek));
                         }}
                         className={`p-2.5 rounded-xl border text-left transition-all ${
                           isSelected
@@ -867,8 +945,8 @@ export const PlannerTab: React.FC<PlannerTabProps> = ({
                             {prof.shortLabel}
                           </span>
                         </div>
-                        <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-1 font-semibold">
-                          {prof.defaultSets} series • {prof.defaultReps} reps
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-1 font-semibold tabular-nums">
+                          {prof.defaultSets} series · {prof.defaultReps} reps · {prof.defaultWeeks} sem.
                         </p>
                       </button>
                     );
@@ -896,41 +974,115 @@ export const PlannerTab: React.FC<PlannerTabProps> = ({
                 {/* Weeks Configuration */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Semana Actual
+                    <label
+                      htmlFor="input-mesocycle-total-weeks"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      Duración del ciclo (semanas)
                     </label>
                     <input
+                      id="input-mesocycle-total-weeks"
                       type="number"
+                      inputMode="numeric"
                       min={1}
-                      max={16}
-                      value={modalMesocycle.currentWeek}
-                      onChange={(e) =>
-                        setModalMesocycle({
-                          ...modalMesocycle,
-                          currentWeek: Math.max(1, parseInt(e.target.value, 10) || 1),
-                        })
-                      }
-                      className="w-full text-xs font-bold text-slate-900 dark:text-white bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 focus:ring-2 focus:ring-[#0e7490] focus:outline-none"
+                      max={52}
+                      value={totalWeeksInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setTotalWeeksInput(raw);
+                        const parsed = parseInt(raw, 10);
+                        if (Number.isFinite(parsed) && parsed >= 1) {
+                          const clampedTotal = Math.min(52, parsed);
+                          const clampedCurrent = Math.min(
+                            Math.max(1, modalMesocycle.currentWeek || 1),
+                            clampedTotal
+                          );
+                          setModalMesocycle((prev) => ({
+                            ...prev,
+                            totalWeeks: clampedTotal,
+                            currentWeek: clampedCurrent,
+                          }));
+                          if (clampedCurrent !== modalMesocycle.currentWeek) {
+                            setCurrentWeekInput(String(clampedCurrent));
+                          }
+                        }
+                      }}
+                      onBlur={() => {
+                        const selectedProfile =
+                          MESOCYCLE_PROFILES.find((p) => p.type === modalMesocycle.type) ||
+                          MESOCYCLE_PROFILES[0];
+                        const parsed = parseInt(totalWeeksInput, 10);
+                        const safeTotal =
+                          Number.isFinite(parsed) && parsed >= 1
+                            ? Math.min(52, parsed)
+                            : selectedProfile.defaultWeeks || DEFAULT_MESOCYCLE_WEEKS;
+                        const clampedCurrent = Math.min(
+                          Math.max(1, modalMesocycle.currentWeek || 1),
+                          safeTotal
+                        );
+                        setTotalWeeksInput(String(safeTotal));
+                        setCurrentWeekInput(String(clampedCurrent));
+                        setModalMesocycle((prev) => ({
+                          ...prev,
+                          totalWeeks: safeTotal,
+                          currentWeek: clampedCurrent,
+                        }));
+                      }}
+                      className="w-full text-xs font-bold text-slate-900 dark:text-white bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 focus:ring-2 focus:ring-[#0e7490] focus:outline-none tabular-nums"
                     />
+                    <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 tabular-nums">
+                      Sugerido del perfil:{' '}
+                      {(
+                        MESOCYCLE_PROFILES.find((p) => p.type === modalMesocycle.type) ||
+                        MESOCYCLE_PROFILES[0]
+                      ).defaultWeeks}{' '}
+                      sem.
+                    </p>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Duración Total (semanas)
+                    <label
+                      htmlFor="input-mesocycle-current-week"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      Semana actual
                     </label>
                     <input
+                      id="input-mesocycle-current-week"
                       type="number"
+                      inputMode="numeric"
                       min={1}
-                      max={16}
-                      value={modalMesocycle.totalWeeks}
-                      onChange={(e) =>
-                        setModalMesocycle({
-                          ...modalMesocycle,
-                          totalWeeks: Math.max(1, parseInt(e.target.value, 10) || 4),
-                        })
-                      }
-                      className="w-full text-xs font-bold text-slate-900 dark:text-white bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 focus:ring-2 focus:ring-[#0e7490] focus:outline-none"
+                      max={modalMesocycle.totalWeeks}
+                      value={currentWeekInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setCurrentWeekInput(raw);
+                        const parsed = parseInt(raw, 10);
+                        if (Number.isFinite(parsed) && parsed >= 1) {
+                          const maxW = modalMesocycle.totalWeeks || DEFAULT_MESOCYCLE_WEEKS;
+                          const clamped = Math.min(maxW, parsed);
+                          setModalMesocycle((prev) => ({
+                            ...prev,
+                            currentWeek: clamped,
+                          }));
+                        }
+                      }}
+                      onBlur={() => {
+                        const maxW = modalMesocycle.totalWeeks || DEFAULT_MESOCYCLE_WEEKS;
+                        const parsed = parseInt(currentWeekInput, 10);
+                        const safeCurrent =
+                          Number.isFinite(parsed) && parsed >= 1 ? Math.min(maxW, parsed) : 1;
+                        setCurrentWeekInput(String(safeCurrent));
+                        setModalMesocycle((prev) => ({
+                          ...prev,
+                          currentWeek: safeCurrent,
+                        }));
+                      }}
+                      className="w-full text-xs font-bold text-slate-900 dark:text-white bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 focus:ring-2 focus:ring-[#0e7490] focus:outline-none tabular-nums"
                     />
+                    <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 tabular-nums">
+                      Máximo: {modalMesocycle.totalWeeks}
+                    </p>
                   </div>
                 </div>
 
@@ -1126,6 +1278,130 @@ export const PlannerTab: React.FC<PlannerTabProps> = ({
                   </button>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal to confirm applying a weekly split preset with editable cycle duration */}
+      {pendingPreset && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
+          onClick={() => setPendingPreset(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                  Aplicar plantilla semanal
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {pendingPreset.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingPreset(null)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-sm font-bold p-1"
+                aria-label="Cerrar"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-4 space-y-4 overflow-y-auto flex-1">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Reemplazará tu programación semanal actual. Elige el perfil de ciclo y cuántas semanas lo trabajarás antes de guardar:
+              </p>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Perfil del ciclo
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {MESOCYCLE_PROFILES.map((prof) => {
+                    const isSelected = presetProfileType === prof.type;
+                    return (
+                      <button
+                        key={prof.type}
+                        type="button"
+                        onClick={() => {
+                          setPresetProfileType(prof.type);
+                          setPresetWeeksInput(String(prof.defaultWeeks));
+                        }}
+                        className={`p-2 rounded-xl border text-left transition-all ${
+                          isSelected
+                            ? 'border-[#0e7490] dark:border-cyan-500 bg-cyan-50/60 dark:bg-cyan-950/40 ring-2 ring-[#0e7490]/30'
+                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm">{prof.emoji}</span>
+                          <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                            {prof.shortLabel}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                          Por defecto: {prof.defaultWeeks} {prof.defaultWeeks === 1 ? 'semana' : 'semanas'}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="input-preset-cycle-weeks"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Duración del ciclo (semanas)
+                </label>
+                <input
+                  id="input-preset-cycle-weeks"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={52}
+                  value={presetWeeksInput}
+                  onChange={(e) => setPresetWeeksInput(e.target.value)}
+                  onBlur={() => {
+                    const chosen =
+                      MESOCYCLE_PROFILES.find((p) => p.type === presetProfileType) ||
+                      MESOCYCLE_PROFILES[0];
+                    const parsed = parseInt(presetWeeksInput, 10);
+                    const safe =
+                      Number.isFinite(parsed) && parsed >= 1
+                        ? Math.min(52, parsed)
+                        : chosen.defaultWeeks || DEFAULT_MESOCYCLE_WEEKS;
+                    setPresetWeeksInput(String(safe));
+                  }}
+                  className="w-full text-xs font-bold text-slate-900 dark:text-white bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 focus:ring-2 focus:ring-[#0e7490] focus:outline-none tabular-nums"
+                />
+                <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">
+                  El ciclo iniciará en la Semana 1 con esta duración total.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2 bg-slate-50/50 dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() => setPendingPreset(null)}
+                className="px-4 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 rounded-xl transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmApplyPreset}
+                className="px-4 py-2 text-xs font-bold text-white bg-[#0e7490] hover:bg-[#0c627a] rounded-xl shadow-sm transition-transform active:scale-95 flex items-center gap-1.5"
+              >
+                <Check className="w-4 h-4" />
+                <span>Aplicar plantilla</span>
+              </button>
             </div>
           </div>
         </div>

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { WorkoutSet, Exercise, WeeklySchedule, DayOfWeek } from '../types';
-import { DAY_CONFIG, getTodayDayOfWeek } from '../utils/schedule';
+import { DAY_CONFIG, getTodayDayOfWeek, formatMesocycleBannerLabel } from '../utils/schedule';
 import { calculateSetVolume, sortExercisesAlphabetically } from '../utils/calculations';
 import { getSetStyleConfig } from '../utils/setStyles';
 import {
@@ -52,6 +52,9 @@ export const TodayWorkoutCard: React.FC<TodayWorkoutCardProps> = ({
   const scheduledDay = schedule[selectedDayKey] || schedule.monday;
   const dayCfg = DAY_CONFIG[selectedDayKey];
   const isActualToday = selectedDayKey === currentDayKey;
+  const activeMesocycleBanner = schedule.mesocycle
+    ? formatMesocycleBannerLabel(schedule.mesocycle)
+    : null;
 
   // Filter sets done TODAY for today's date
   const todaySets = sets.filter((s) => s.date === todayDate);
@@ -109,29 +112,20 @@ export const TodayWorkoutCard: React.FC<TodayWorkoutCardProps> = ({
     >
       {/* Top Banner */}
       <div className="bg-gradient-to-r from-teal-800 to-[#0e7490] dark:from-cyan-950 dark:to-slate-900 text-white p-4">
-        <div className="flex items-center justify-between mb-1.5">
-          <div className="flex items-center gap-2">
-            <span className="text-lg">{dayCfg.emoji}</span>
-            <div>
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-lg shrink-0">{dayCfg.emoji}</span>
+            <div className="min-w-0">
               <span className="text-[11px] font-extrabold tracking-wider uppercase bg-white/20 dark:bg-cyan-500/20 px-2 py-0.5 rounded-full text-white">
                 {isActualToday ? `Hoy ${dayCfg.label}` : `Rutina de ${dayCfg.label}`}
               </span>
-              <h2 className="text-base sm:text-lg font-black tracking-tight text-white mt-0.5">
+              <h2 className="text-base sm:text-lg font-black tracking-tight text-white mt-0.5 truncate">
                 {scheduledDay.name || 'Entrenamiento del día'}
               </h2>
-              {schedule.mesocycle && (
-                <div className="flex items-center gap-1.5 text-[10px] font-bold text-cyan-200 mt-0.5">
-                  <span className="bg-white/15 px-1.5 py-0.2 rounded">
-                    🎯 {schedule.mesocycle.name}
-                  </span>
-                  <span>•</span>
-                  <span>Semana {schedule.mesocycle.currentWeek} de {schedule.mesocycle.totalWeeks}</span>
-                </div>
-              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             {/* Planner shortcut */}
             <button
               type="button"
@@ -143,6 +137,15 @@ export const TodayWorkoutCard: React.FC<TodayWorkoutCardProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Active Mesocycle Summary */}
+        {activeMesocycleBanner && (
+          <div className="mt-2 px-3 py-1.5 rounded-xl bg-black/20 border border-white/15">
+            <p className="text-xs sm:text-[13px] font-bold text-cyan-100 tracking-tight tabular-nums leading-snug">
+              {activeMesocycleBanner}
+            </p>
+          </div>
+        )}
 
         {/* Quick Day Switcher Pills */}
         <div className="flex items-center justify-between mt-2 pt-2 border-t border-white/15 text-xs">
